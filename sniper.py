@@ -130,9 +130,7 @@ def scrape_generic_store(source, url, base_url, href_filter=None, allow_no_curre
     soup = BeautifulSoup(html, "html.parser")
     offers = []
     seen_urls = set()
-
     matched_links = 0
-    sample_debug = None
 
     for a in soup.select("a[href]"):
         raw_text = a.get_text(" ", strip=True)
@@ -151,9 +149,7 @@ def scrape_generic_store(source, url, base_url, href_filter=None, allow_no_curre
         matched_links += 1
         price = None
         is_unavailable = False
-        last_valid_text = ""
 
-        # Wspinamy się w górę drzewa HTML, dopóki kontener zawiera tylko ten jeden produkt
         container = a.parent
         for _ in range(8):
             if not container or container.name in ("body", "html", "table", "tbody", "main"):
@@ -174,7 +170,6 @@ def scrape_generic_store(source, url, base_url, href_filter=None, allow_no_curre
             block_text = container.get_text(" ", strip=True)
             if len(block_text) > 4000:
                 break
-            last_valid_text = block_text
 
             found_price = extract_price_pln(block_text, require_currency=True)
             if found_price is None and allow_no_currency:
@@ -190,16 +185,11 @@ def scrape_generic_store(source, url, base_url, href_filter=None, allow_no_curre
 
             container = container.parent
 
-        if sample_debug is None:
-            sample_debug = f"link={href} | price={price} | unavail={is_unavailable} | box={last_valid_text[-140:]}"
-
         if price and not is_unavailable:
             seen_urls.add(href)
             offers.append({"source": source, "title": title, "price": price, "url": href})
 
     print(f" -> {source}: znaleziono {len(offers)} dostępnych ofert (pasujących linków z '9070': {matched_links})")
-    if not offers and sample_debug:
-        print(f" -> {source} (próbka): {sample_debug}")
     return offers
 
 
@@ -213,13 +203,56 @@ def scrape_morele():
 
 
 def scrape_proline():
-    return scrape_generic_store(
-        source="Proline",
-        url="https://proline.pl/?qp=9070",
-        base_url="https://proline.pl/",
-        href_filter="-p",
-        allow_no_currency=True,
-    )
+    url = "https://proline.pl/?qp=9070"
+    html = fetch_html(url)
+    if not html:
+        return []
+
+    soup = BeautifulSoup(html, "html.parser")
+    offers = []
+    seen_urls = set()
+    sample_row = None
+
+    for tr in soup.select("tr"):
+        links = []
+        for a in tr.select('a[href*="-p"]'):
+            txt = a.get_text(" ", strip=True)
+            ttl = (a.get("title") or "").strip()
+            name = txt if "9070" in txt.lower() else ttl
+            if "9070" in name.lower():
+                href = urljoin("https://proline.pl/", a.get("href", ""))
+                links.append((href, name))
+
+        unique_hrefs = {h for h, _ in links}
+        # Bierzemy tylko wiersz z dokładnie jedną kartą (pomijamy całą tabelę zbiorczą)
+        if len(unique_hrefs) != 1:
+            continue
+
+        href, title = links[0]
+        if href in seen_urls:
+            continue
+
+        row_text = tr.get_text(" ", strip=True)
+        price = extract_price_pln(row_text, require_currency=True)
+        if price is None:
+            price = extract_price_pln(row_text, require_currency=False)
+
+        lower_row = row_text.lower()
+        has_buy_btn = any(h in lower_row for h in AVAILABLE_HINTS)
+        has_unavail = any(u in lower_row for u in UNAVAILABLE_HINTS)
+        is_unavailable = has_unavail and not has_buy_btn
+
+        if sample_row is None:
+            sample_row = f"price={price} | unavail={is_unavailable} | txt={row_text[-160:]}"
+
+        if price and not is_unavailable:
+            seen_urls.add(href)
+            offers.append({"source": "Proline", "title": title, "price": price, "url": href})
+
+    print(f" -> Proline: znaleziono {len(offers)} dostępnych ofert")
+    if not offers and sample_row:
+        print(f" -> Proline (próbka wiersza): {sample_row}")
+    return offers
 
 
 def scrape_krsystem():
