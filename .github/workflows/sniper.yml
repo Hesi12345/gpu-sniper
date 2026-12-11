@@ -21,7 +21,7 @@ jobs:
         with:
           python-version: "3.11"
 
-        - name: Zainstaluj biblioteki
+      - name: Zainstaluj biblioteki
         run: pip install feedparser curl_cffi beautifulsoup4
 
       - name: Uruchom snajpera
