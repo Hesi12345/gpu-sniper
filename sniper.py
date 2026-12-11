@@ -134,42 +134,32 @@ def scrape_generic_store(source, url, base_url, href_filter=None, allow_no_curre
         is_unavailable = False
         chosen_block = ""
 
-        # Najpierw sprawdzamy wiersz tabeli (np. Proline), potem wspinamy się po rodzicach
-        tr_parent = a.find_parent("tr")
-        if tr_parent:
-            block_text = tr_parent.get_text(" ", strip=True)
-            price = extract_price_pln(block_text, require_currency=True)
-            if price is None and allow_no_currency:
-                price = extract_price_pln(block_text, require_currency=False)
-            chosen_block = block_text
-            lower_block = block_text.lower()
-            has_buy_btn = any(h in lower_block for h in AVAILABLE_HINTS)
-            has_unavail = any(u in lower_block for u in UNAVAILABLE_HINTS)
-            is_unavailable = has_unavail and not has_buy_btn
-        else:
-            container = a.parent
-            for _ in range(7):
-                if not container:
-                    break
-                block_text = container.get_text(" ", strip=True)
-                if len(block_text) > 2500:
-                    break
-                found_price = extract_price_pln(block_text, require_currency=True)
-                if found_price is None and allow_no_currency:
-                    found_price = extract_price_pln(block_text, require_currency=False)
-                if found_price is not None:
-                    price = found_price
-                    chosen_block = block_text
-                    lower_block = block_text.lower()
-                    has_buy_btn = any(h in lower_block for h in AVAILABLE_HINTS)
-                    has_unavail = any(u in lower_block for u in UNAVAILABLE_HINTS)
-                    is_unavailable = has_unavail and not has_buy_btn
-                    break
-                container = container.parent
+        # Wspinamy się po rodzicach, ale pilnujemy, żeby nie wyjść na całą stronę
+        container = a.parent
+        for _ in range(6):
+            if not container:
+                break
+            block_text = container.get_text(" ", strip=True)
+            if len(block_text) > 1500:
+                break
+
+            found_price = extract_price_pln(block_text, require_currency=True)
+            if found_price is None and allow_no_currency:
+                found_price = extract_price_pln(block_text, require_currency=False)
+
+            if found_price is not None:
+                price = found_price
+                chosen_block = block_text
+                lower_block = block_text.lower()
+                has_buy_btn = any(h in lower_block for h in AVAILABLE_HINTS)
+                has_unavail = any(u in lower_block for u in UNAVAILABLE_HINTS)
+                is_unavailable = has_unavail and not has_buy_btn
+                break
+            container = container.parent
 
         if sample_debug is None:
-            fallback_txt = chosen_block or (a.parent.parent.get_text(" ", strip=True) if a.parent and a.parent.parent else "")
-            sample_debug = f"link={href} | price={price} | unavail={is_unavailable} | txt={fallback_txt[:120]}"
+            parent_txt = a.parent.get_text(" ", strip=True) if a.parent else ""
+            sample_debug = f"link={href} | price={price} | unavail={is_unavailable} | parent={parent_txt[:150]}"
 
         if price and not is_unavailable:
             seen_urls.add(href)
@@ -181,12 +171,12 @@ def scrape_generic_store(source, url, base_url, href_filter=None, allow_no_curre
     return offers
 
 
-def scrape_krsystem():
+def scrape_morele():
     return scrape_generic_store(
-        source="KR System",
-        url="https://www.krsystem.pl/index.php?szukaj=9070&kat=0&go=szukanie",
-        base_url="https://www.krsystem.pl/",
-        href_filter="-item-",
+        source="Morele",
+        url="https://www.morele.net/wyszukiwarka/?q=rx+9070",
+        base_url="https://www.morele.net/",
+        href_filter="karta-graficzna",
     )
 
 
@@ -200,21 +190,30 @@ def scrape_proline():
     )
 
 
-def scrape_morele():
+def scrape_krsystem():
     return scrape_generic_store(
-        source="Morele",
-        url="https://www.morele.net/wyszukiwarka/?q=rx+9070",
-        base_url="https://www.morele.net/",
-        href_filter="karta-graficzna",
+        source="KR System",
+        url="https://www.krsystem.pl/index.php?szukaj=9070&kat=0&go=szukanie",
+        base_url="https://www.krsystem.pl/",
+        href_filter="-item-",
     )
 
 
-def scrape_komputronik():
+def scrape_techlord():
     return scrape_generic_store(
-        source="Komputronik",
-        url="https://www.komputronik.pl/search/category/1099?query=rx+9070",
-        base_url="https://www.komputronik.pl/",
-        href_filter="/product/",
+        source="Techlord",
+        url="https://techlord.pl/szukaj?q=rx+9070",
+        base_url="https://techlord.pl/",
+        href_filter="-p-",
+    )
+
+
+def scrape_nets():
+    return scrape_generic_store(
+        source="Net-S",
+        url="https://www.net-s.pl/szukaj/rx%209070",
+        base_url="https://www.net-s.pl/",
+        href_filter="/produkt/",
     )
 
 
@@ -262,7 +261,7 @@ def main():
     seen = load_seen()
     all_offers = []
 
-    for scraper in (scrape_krsystem, scrape_proline, scrape_morele, scrape_komputronik, scrape_pepper):
+    for scraper in (scrape_morele, scrape_proline, scrape_krsystem, scrape_techlord, scrape_nets, scrape_pepper):
         try:
             all_offers.extend(scraper())
         except Exception as e:
