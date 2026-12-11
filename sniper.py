@@ -29,17 +29,10 @@ EXCLUDE = [
     "uchwyt",
     "podpórka",
     "kabel",
-    "fractal gaming",
 ]
 
-UNAVAILABLE = [
-    "niedostępny",
-    "niedostępna",
-    "brak towaru",
-    "wyprzedany",
-    "chwilowo brak",
-    "powiadom o dostępności",
-]
+AVAILABLE_HINTS = ["do koszyka", "kup teraz", "dostępny", "w magazynie"]
+UNAVAILABLE_HINTS = ["niedostępny", "niedostępna", "brak towaru", "wyprzedany", "chwilowo brak"]
 
 
 def load_seen():
@@ -110,7 +103,6 @@ def fetch_html(url):
 
 
 def scrape_generic_store(source, url, base_url, href_filter=None):
-    """Uniwersalny parser dla sklepów ze statycznym HTML."""
     html = fetch_html(url)
     if not html:
         return []
@@ -119,8 +111,14 @@ def scrape_generic_store(source, url, base_url, href_filter=None):
     offers = []
     seen_urls = set()
 
+    matched_links = 0
+    sample_debug = None
+
     for a in soup.select("a[href]"):
-        title = a.get_text(" ", strip=True)
+        raw_text = a.get_text(" ", strip=True)
+        raw_title = (a.get("title") or "").strip()
+        title = raw_text if "9070" in raw_text.lower() else raw_title
+
         if "9070" not in title.lower():
             continue
 
@@ -130,40 +128,49 @@ def scrape_generic_store(source, url, base_url, href_filter=None):
         if href in seen_urls:
             continue
 
-        # Wspinamy się w górę drzewa HTML, aby znaleźć kartę produktu z ceną
+        matched_links += 1
         container = a.parent
         price = None
         is_unavailable = False
+        chosen_block = ""
 
-        for _ in range(5):
+        for _ in range(7):
             if not container:
                 break
             block_text = container.get_text(" ", strip=True)
-            # Zabezpieczenie przed wyjściem na cały kontener strony z wieloma produktami
-            if len(block_text) > 1200:
+            if len(block_text) > 2500:
                 break
             if "zł" in block_text.lower() or "pln" in block_text.lower():
                 price = extract_price_pln(block_text)
+                chosen_block = block_text
                 lower_block = block_text.lower()
-                is_unavailable = any(u in lower_block for u in UNAVAILABLE)
+                has_buy_btn = any(h in lower_block for h in AVAILABLE_HINTS)
+                has_unavail = any(u in lower_block for u in UNAVAILABLE_HINTS)
+                # Jeśli jest przycisk zakupu, nie odrzucamy przez ukryty tekst o braku towaru
+                is_unavailable = has_unavail and not has_buy_btn
                 break
             container = container.parent
+
+        if sample_debug is None:
+            sample_debug = f"link={href} | price={price} | unavail={is_unavailable} | txt={chosen_block[:120]}"
 
         if price and not is_unavailable:
             seen_urls.add(href)
             offers.append({"source": source, "title": title, "price": price, "url": href})
 
-    print(f" -> {source}: znaleziono {len(offers)} dostępnych ofert")
-    if not offers:
-        t = soup.title.get_text(" ", strip=True) if soup.title else "brak"
-        print(f" -> {source} (<title>): {t[:100]}")
+    print(f" -> {source}: znaleziono {len(offers)} dostępnych ofert (pasujących linków z '9070': {matched_links})")
+    if not offers and sample_debug:
+        print(f" -> {source} (próbka): {sample_debug}")
+    elif not offers:
+        body_has_9070 = "9070" in soup.get_text(" ", strip=True).lower()
+        print(f" -> {source} (diagnostyka): czy '9070' istnieje w tekście strony = {body_has_9070}")
     return offers
 
 
 def scrape_krsystem():
     return scrape_generic_store(
         source="KR System",
-        url="https://www.krsystem.pl/index.php?szukaj=rx+9070&kat=0&go=szukanie",
+        url="https://www.krsystem.pl/index.php?szukaj=9070&kat=0&go=szukanie",
         base_url="https://www.krsystem.pl/",
         href_filter="-item-",
     )
@@ -172,18 +179,18 @@ def scrape_krsystem():
 def scrape_proline():
     return scrape_generic_store(
         source="Proline",
-        url="https://proline.pl/?qp=rx+9070",
+        url="https://proline.pl/?qp=9070",
         base_url="https://proline.pl/",
         href_filter="-p",
     )
 
 
-def scrape_foxkomputer():
+def scrape_sferis():
     return scrape_generic_store(
-        source="FoxKomputer",
-        url="https://foxkomputer.pl/pl/searchquery/rx+9070/1/phot/5",
-        base_url="https://foxkomputer.pl/",
-        href_filter="-p",
+        source="Sferis",
+        url="https://www.sferis.pl/szukaj?q=rx+9070",
+        base_url="https://www.sferis.pl/",
+        href_filter=None,
     )
 
 
@@ -231,7 +238,7 @@ def main():
     seen = load_seen()
     all_offers = []
 
-    for scraper in (scrape_krsystem, scrape_proline, scrape_foxkomputer, scrape_pepper):
+    for scraper in (scrape_krsystem, scrape_proline, scrape_sferis, scrape_pepper):
         try:
             all_offers.extend(scraper())
         except Exception as e:
