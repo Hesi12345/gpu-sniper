@@ -1,0 +1,37 @@
+name: GPU Deal Sniper
+
+on:
+  schedule:
+    # Uruchamia się co 10 minut
+    - cron: "*/10 * * * *"
+  workflow_dispatch: # Pozwala odpalić skrypt ręcznie do testów
+
+permissions:
+  contents: write
+
+jobs:
+  check-deals:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pobierz repozytorium
+        uses: actions/checkout@v4
+
+      - name: Ustaw Pythona
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Zainstaluj biblioteki
+        run: pip install feedparser requests
+
+      - name: Uruchom snajpera
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: python sniper.py
+
+      - name: Zapisz historię wysłanych ofert
+        run: |
+          git config user.name "GPU Sniper Bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add seen.json
+          git diff --staged --quiet || (git commit -m "Update seen deals [skip ci]" && git push)
