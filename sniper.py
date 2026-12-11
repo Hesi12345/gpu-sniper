@@ -14,7 +14,7 @@ SEEN_FILE = "seen.json"
 MAX_PRICE_9070_GRE = 3000.0
 MAX_PRICE_9070 = 3600.0
 
-# Dolny limit bezpieczeństwa (odsiewa kable, podpórki, bloki wodne)
+# Dolny limit bezpieczeństwa (odsiewa akcesoria i błędne ceny)
 MIN_PRICE = 1500.0
 
 # Ponowny alert dla tego samego linku, jeśli cena spadnie o co najmniej tyle zł
@@ -29,6 +29,16 @@ EXCLUDE = [
     "uchwyt",
     "podpórka",
     "kabel",
+    "fractal gaming",
+]
+
+UNAVAILABLE = [
+    "niedostępny",
+    "niedostępna",
+    "brak towaru",
+    "wyprzedany",
+    "chwilowo brak",
+    "powiadom o dostępności",
 ]
 
 
@@ -48,17 +58,25 @@ def save_seen(seen_dict):
         json.dump(dict(items), f, indent=2, ensure_ascii=False)
 
 
-def parse_price(text):
-    """Wyciąga cenę z tekstu typu '3 499,00 zł' lub '2999.5'."""
+def extract_price_pln(text):
+    """Wyciąga najniższą sensowną cenę z tekstu zawierającego 'zł' lub 'PLN'."""
     if not text:
         return None
-    cleaned = str(text).replace("\xa0", " ").replace(" ", "")
-    match = re.search(r"(\d{3,5})(?:[.,](\d{1,2}))?", cleaned)
-    if not match:
-        return None
-    zl = match.group(1)
-    gr = match.group(2) or "00"
-    return float(f"{zl}.{gr}")
+    matches = re.findall(
+        r"(\d[\d\s\xa0]{2,6}(?:[.,]\d{2})?)\s*(?:zł|pln)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    prices = []
+    for m in matches:
+        cleaned = m.replace("\xa0", "").replace(" ", "").replace(",", ".")
+        try:
+            val = float(cleaned)
+            if 500.0 <= val <= 20000.0:
+                prices.append(val)
+        except ValueError:
+            continue
+    return min(prices) if prices else None
 
 
 def get_limit_for_title(title):
@@ -91,158 +109,82 @@ def fetch_html(url):
         return None
 
 
-def log_page_title(soup, source):
-    title_tag = soup.title.get_text(" ", strip=True) if soup.title else "brak"
-    print(f" -> {source} (diagnostyka <title>): {title_tag[:100]}")
-
-
-def extract_jsonld_offers(soup, source, base_url):
-    """Bezpiecznie wyciąga oferty z bloków application/ld+json."""
-    offers = []
-    for script in soup.select('script[type="application/ld+json"]'):
-        try:
-            raw = json.loads(script.string or "")
-        except Exception:
-            continue
-
-        blocks = raw if isinstance(raw, list) else [raw]
-        for data in blocks:
-            if not isinstance(data, dict):
-                continue
-            items = data.get("itemListElement", [])
-            if not isinstance(items, list):
-                continue
-
-            for entry in items:
-                if not isinstance(entry, dict):
-                    continue
-                item_field = entry.get("item")
-                prod = item_field if isinstance(item_field, dict) else entry
-
-                title = prod.get("name", "") if isinstance(prod, dict) else ""
-                href = prod.get("url", "") if isinstance(prod, dict) else ""
-                if not href and isinstance(item_field, str):
-                    href = item_field
-
-                offer_obj = prod.get("offers") if isinstance(prod, dict) else None
-                if isinstance(offer_obj, list) and offer_obj:
-                    offer_obj = offer_obj[0]
-
-                raw_price = None
-                if isinstance(offer_obj, dict):
-                    raw_price = offer_obj.get("lowPrice") or offer_obj.get("price")
-
-                price = parse_price(raw_price)
-                if title and href and price:
-                    offers.append({
-                        "source": source,
-                        "title": title,
-                        "price": price,
-                        "url": urljoin(base_url, href),
-                    })
-    return offers
-
-
-def scrape_ceneo():
-    url = "https://www.ceneo.pl/Karty_graficzne/Seria:Radeon_RX_9xxx;0112-0.htm"
-    html = fetch_html(url)
-    if not html:
-        return []
-
-    soup = BeautifulSoup(html, "html.parser")
-    offers = extract_jsonld_offers(soup, "Ceneo", "https://www.ceneo.pl")
-
-    if not offers:
-        for row in soup.select(".cat-prod-row, [data-pid]"):
-            link_el = row.select_one(
-                "a.cat-prod-row__name, strong.cat-prod-row__name a, a.go-to-product, a[href*='/']"
-            )
-            price_el = row.select_one(".price-format, .price, [data-price]")
-            if not link_el:
-                continue
-
-            title = link_el.get_text(" ", strip=True)
-            if "9070" not in title.lower():
-                continue
-
-            href = urljoin("https://www.ceneo.pl", link_el.get("href", ""))
-            price_text = (
-                price_el.get("data-price") or price_el.get_text(" ", strip=True)
-                if price_el
-                else row.get_text(" ", strip=True)
-            )
-            price = parse_price(price_text)
-            if title and price:
-                offers.append({"source": "Ceneo", "title": title, "price": price, "url": href})
-
-    print(f" -> Ceneo: znaleziono {len(offers)} ofert")
-    if not offers:
-        log_page_title(soup, "Ceneo")
-    return offers
-
-
-def scrape_geizhals():
-    url = "https://geizhals.eu/?fs=RX+9070&hloc=pl&sort=p"
+def scrape_generic_store(source, url, base_url, href_filter=None):
+    """Uniwersalny parser dla sklepów ze statycznym HTML."""
     html = fetch_html(url)
     if not html:
         return []
 
     soup = BeautifulSoup(html, "html.parser")
     offers = []
+    seen_urls = set()
 
-    for row in soup.select(".listview__item, .productlist__product"):
-        link_el = row.select_one(".listview__name-link, a.productlist__link")
-        price_el = row.select_one(".listview__price-link, .gh_price")
-        if not link_el or not price_el:
+    for a in soup.select("a[href]"):
+        title = a.get_text(" ", strip=True)
+        if "9070" not in title.lower():
             continue
 
-        title = link_el.get_text(" ", strip=True)
-        href = urljoin("https://geizhals.eu/", link_el.get("href", ""))
-        price = parse_price(price_el.get_text(" ", strip=True))
-        if title and price:
-            offers.append({"source": "Geizhals PL", "title": title, "price": price, "url": href})
+        href = urljoin(base_url, a.get("href", ""))
+        if href_filter and href_filter not in href:
+            continue
+        if href in seen_urls:
+            continue
 
-    print(f" -> Geizhals PL: znaleziono {len(offers)} ofert")
+        # Wspinamy się w górę drzewa HTML, aby znaleźć kartę produktu z ceną
+        container = a.parent
+        price = None
+        is_unavailable = False
+
+        for _ in range(5):
+            if not container:
+                break
+            block_text = container.get_text(" ", strip=True)
+            # Zabezpieczenie przed wyjściem na cały kontener strony z wieloma produktami
+            if len(block_text) > 1200:
+                break
+            if "zł" in block_text.lower() or "pln" in block_text.lower():
+                price = extract_price_pln(block_text)
+                lower_block = block_text.lower()
+                is_unavailable = any(u in lower_block for u in UNAVAILABLE)
+                break
+            container = container.parent
+
+        if price and not is_unavailable:
+            seen_urls.add(href)
+            offers.append({"source": source, "title": title, "price": price, "url": href})
+
+    print(f" -> {source}: znaleziono {len(offers)} dostępnych ofert")
     if not offers:
-        log_page_title(soup, "Geizhals PL")
+        t = soup.title.get_text(" ", strip=True) if soup.title else "brak"
+        print(f" -> {source} (<title>): {t[:100]}")
     return offers
 
 
-def scrape_skapiec():
-    url = "https://www.skapiec.pl/szukaj/14/rx+9070?sort=price_asc"
-    html = fetch_html(url)
-    if not html:
-        return []
+def scrape_krsystem():
+    return scrape_generic_store(
+        source="KR System",
+        url="https://www.krsystem.pl/index.php?szukaj=rx+9070&kat=0&go=szukanie",
+        base_url="https://www.krsystem.pl/",
+        href_filter="-item-",
+    )
 
-    soup = BeautifulSoup(html, "html.parser")
-    offers = extract_jsonld_offers(soup, "Skąpiec", "https://www.skapiec.pl")
 
-    if not offers:
-        seen_hrefs = set()
-        for a in soup.select('a[href*="/site/cat/14/comp/"]'):
-            text = a.get_text(" ", strip=True)
-            href = urljoin("https://www.skapiec.pl", a.get("href", ""))
-            if "9070" not in text.lower() or href in seen_hrefs:
-                continue
-            parent = a.find_parent(["article", "section", "li", "div"])
-            # Szukamy ceny w karcie produktu (często 2 poziomy wyżej)
-            price = None
-            for _ in range(3):
-                if not parent:
-                    break
-                parent_text = parent.get_text(" ", strip=True)
-                if "zł" in parent_text.lower():
-                    price = parse_price(parent_text)
-                    break
-                parent = parent.parent
-            if price:
-                seen_hrefs.add(href)
-                offers.append({"source": "Skąpiec", "title": text, "price": price, "url": href})
+def scrape_proline():
+    return scrape_generic_store(
+        source="Proline",
+        url="https://proline.pl/?qp=rx+9070",
+        base_url="https://proline.pl/",
+        href_filter="-p",
+    )
 
-    print(f" -> Skąpiec: znaleziono {len(offers)} ofert")
-    if not offers:
-        log_page_title(soup, "Skąpiec")
-    return offers
+
+def scrape_foxkomputer():
+    return scrape_generic_store(
+        source="FoxKomputer",
+        url="https://foxkomputer.pl/pl/searchquery/rx+9070/1/phot/5",
+        base_url="https://foxkomputer.pl/",
+        href_filter="-p",
+    )
 
 
 def scrape_pepper():
@@ -258,7 +200,7 @@ def scrape_pepper():
         link = entry.get("link", "")
         if not title or not link:
             continue
-        price = parse_price(title)
+        price = extract_price_pln(title)
         offers.append({"source": "Pepper", "title": title, "price": price, "url": link})
 
     print(f" -> Pepper RSS: sprawdzono {len(offers)} wpisów")
@@ -289,7 +231,7 @@ def main():
     seen = load_seen()
     all_offers = []
 
-    for scraper in (scrape_ceneo, scrape_geizhals, scrape_skapiec, scrape_pepper):
+    for scraper in (scrape_krsystem, scrape_proline, scrape_foxkomputer, scrape_pepper):
         try:
             all_offers.extend(scraper())
         except Exception as e:
