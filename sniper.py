@@ -29,10 +29,29 @@ EXCLUDE = [
     "uchwyt",
     "podpórka",
     "kabel",
+    "ryzen",
+    "intel core",
+    "fractal gaming",
 ]
 
-AVAILABLE_HINTS = ["do koszyka", "kup teraz", "dostępny", "w magazynie", "duża ilość", "średnia ilość", "mała ilość"]
-UNAVAILABLE_HINTS = ["niedostępny", "niedostępna", "brak towaru", "wyprzedany", "chwilowo brak", "produkt wycofany"]
+AVAILABLE_HINTS = [
+    "do koszyka",
+    "dodaj do koszyka",
+    "kup teraz",
+    "dostępny",
+    "w magazynie",
+    "duża ilość",
+    "średnia ilość",
+    "mała ilość",
+]
+UNAVAILABLE_HINTS = [
+    "niedostępny",
+    "niedostępna",
+    "brak towaru",
+    "wyprzedany",
+    "chwilowo brak",
+    "produkt wycofany",
+]
 
 
 def load_seen():
@@ -132,16 +151,30 @@ def scrape_generic_store(source, url, base_url, href_filter=None, allow_no_curre
         matched_links += 1
         price = None
         is_unavailable = False
-        chosen_block = ""
+        last_valid_text = ""
 
-        # Wspinamy się po rodzicach, ale pilnujemy, żeby nie wyjść na całą stronę
+        # Wspinamy się w górę drzewa HTML, dopóki kontener zawiera tylko ten jeden produkt
         container = a.parent
-        for _ in range(6):
-            if not container:
+        for _ in range(8):
+            if not container or container.name in ("body", "html", "table", "tbody", "main"):
                 break
+
+            product_links_in_box = {
+                urljoin(base_url, x.get("href", ""))
+                for x in container.select("a[href]")
+                if (not href_filter or href_filter in urljoin(base_url, x.get("href", "")))
+                and (
+                    "9070" in x.get_text(" ", strip=True).lower()
+                    or "9070" in (x.get("title") or "").lower()
+                )
+            }
+            if len(product_links_in_box) > 1:
+                break
+
             block_text = container.get_text(" ", strip=True)
-            if len(block_text) > 1500:
+            if len(block_text) > 4000:
                 break
+            last_valid_text = block_text
 
             found_price = extract_price_pln(block_text, require_currency=True)
             if found_price is None and allow_no_currency:
@@ -149,17 +182,16 @@ def scrape_generic_store(source, url, base_url, href_filter=None, allow_no_curre
 
             if found_price is not None:
                 price = found_price
-                chosen_block = block_text
                 lower_block = block_text.lower()
                 has_buy_btn = any(h in lower_block for h in AVAILABLE_HINTS)
                 has_unavail = any(u in lower_block for u in UNAVAILABLE_HINTS)
                 is_unavailable = has_unavail and not has_buy_btn
                 break
+
             container = container.parent
 
         if sample_debug is None:
-            parent_txt = a.parent.get_text(" ", strip=True) if a.parent else ""
-            sample_debug = f"link={href} | price={price} | unavail={is_unavailable} | parent={parent_txt[:150]}"
+            sample_debug = f"link={href} | price={price} | unavail={is_unavailable} | box={last_valid_text[-140:]}"
 
         if price and not is_unavailable:
             seen_urls.add(href)
@@ -199,21 +231,12 @@ def scrape_krsystem():
     )
 
 
-def scrape_techlord():
+def scrape_sferis():
     return scrape_generic_store(
-        source="Techlord",
-        url="https://techlord.pl/szukaj?q=rx+9070",
-        base_url="https://techlord.pl/",
-        href_filter="-p-",
-    )
-
-
-def scrape_nets():
-    return scrape_generic_store(
-        source="Net-S",
-        url="https://www.net-s.pl/szukaj/rx%209070",
-        base_url="https://www.net-s.pl/",
-        href_filter="/produkt/",
+        source="Sferis",
+        url="https://www.sferis.pl/karty-graficzne-2889?f=a806:13392",
+        base_url="https://www.sferis.pl/",
+        href_filter="-i",
     )
 
 
@@ -261,7 +284,7 @@ def main():
     seen = load_seen()
     all_offers = []
 
-    for scraper in (scrape_morele, scrape_proline, scrape_krsystem, scrape_techlord, scrape_nets, scrape_pepper):
+    for scraper in (scrape_morele, scrape_proline, scrape_krsystem, scrape_sferis, scrape_pepper):
         try:
             all_offers.extend(scraper())
         except Exception as e:
