@@ -211,47 +211,53 @@ def scrape_proline():
     soup = BeautifulSoup(html, "html.parser")
     offers = []
     seen_urls = set()
-    sample_row = None
+    sample_chunk = None
 
-    for tr in soup.select("tr"):
-        links = []
-        for a in tr.select('a[href*="-p"]'):
-            txt = a.get_text(" ", strip=True)
-            ttl = (a.get("title") or "").strip()
-            name = txt if "9070" in txt.lower() else ttl
-            if "9070" in name.lower():
-                href = urljoin("https://proline.pl/", a.get("href", ""))
-                links.append((href, name))
+    products = []
+    for a in soup.select('a[href*="-p"]'):
+        raw_href = a.get("href", "")
+        txt = a.get_text(" ", strip=True)
+        ttl = (a.get("title") or "").strip()
+        name = txt if "9070" in txt.lower() else ttl
+        if "9070" not in name.lower():
+            continue
+        full_url = urljoin("https://proline.pl/", raw_href)
+        if full_url in seen_urls:
+            continue
+        seen_urls.add(full_url)
+        products.append((raw_href, full_url, name))
 
-        unique_hrefs = {h for h, _ in links}
-        # Bierzemy tylko wiersz z dokładnie jedną kartą (pomijamy całą tabelę zbiorczą)
-        if len(unique_hrefs) != 1:
+    for i, (raw_href, full_url, title) in enumerate(products):
+        pos = html.find(raw_href)
+        if pos == -1:
             continue
 
-        href, title = links[0]
-        if href in seen_urls:
-            continue
+        # Wycinamy fragment HTML od tej karty do początku następnej (maks. 3000 znaków)
+        end_pos = pos + 3000
+        if i + 1 < len(products):
+            next_pos = html.find(products[i + 1][0], pos + len(raw_href))
+            if next_pos != -1 and next_pos < end_pos:
+                end_pos = next_pos
 
-        row_text = tr.get_text(" ", strip=True)
-        price = extract_price_pln(row_text, require_currency=True)
+        chunk_text = BeautifulSoup(html[pos:end_pos], "html.parser").get_text(" ", strip=True)
+        price = extract_price_pln(chunk_text, require_currency=True)
         if price is None:
-            price = extract_price_pln(row_text, require_currency=False)
+            price = extract_price_pln(chunk_text, require_currency=False)
 
-        lower_row = row_text.lower()
-        has_buy_btn = any(h in lower_row for h in AVAILABLE_HINTS)
-        has_unavail = any(u in lower_row for u in UNAVAILABLE_HINTS)
+        lower_chunk = chunk_text.lower()
+        has_buy_btn = any(h in lower_chunk for h in AVAILABLE_HINTS)
+        has_unavail = any(u in lower_chunk for u in UNAVAILABLE_HINTS)
         is_unavailable = has_unavail and not has_buy_btn
 
-        if sample_row is None:
-            sample_row = f"price={price} | unavail={is_unavailable} | txt={row_text[-160:]}"
+        if sample_chunk is None:
+            sample_chunk = f"price={price} | unavail={is_unavailable} | txt={chunk_text[:180]}"
 
         if price and not is_unavailable:
-            seen_urls.add(href)
-            offers.append({"source": "Proline", "title": title, "price": price, "url": href})
+            offers.append({"source": "Proline", "title": title, "price": price, "url": full_url})
 
-    print(f" -> Proline: znaleziono {len(offers)} dostępnych ofert")
-    if not offers and sample_row:
-        print(f" -> Proline (próbka wiersza): {sample_row}")
+    print(f" -> Proline: znaleziono {len(offers)} dostępnych ofert (wykrytych kart: {len(products)})")
+    if not offers and sample_chunk:
+        print(f" -> Proline (próbka): {sample_chunk}")
     return offers
 
 
