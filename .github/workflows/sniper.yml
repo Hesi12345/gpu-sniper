@@ -2,9 +2,8 @@ name: GPU Deal Sniper
 
 on:
   schedule:
-    # Uruchamia się co 10 minut
-    - cron: "*/10 * * * *"
-  workflow_dispatch: # Pozwala odpalić skrypt ręcznie do testów
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
 
 permissions:
   contents: write
