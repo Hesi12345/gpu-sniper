@@ -191,8 +191,13 @@ def scrape_generic_store(source, url, base_url, href_filter=None, allow_no_curre
             offers.append({"source": source, "title": title, "price": price, "url": href})
 
     print(f" -> {source}: znaleziono {len(offers)} dostępnych ofert (pasujących linków z '9070': {matched_links})")
+    if not offers:
+        t = soup.title.get_text(" ", strip=True) if soup.title else "brak"
+        print(f" -> {source} (<title>): {t[:90]}")
     return offers
 
+
+# --- SPRAWDZONE SKLEPY ---
 
 def scrape_morele():
     return scrape_generic_store(
@@ -293,81 +298,45 @@ def scrape_pepper():
     return offers
 
 
-def send_discord_alert(source, model_label, title, price, url):
-    price_text = f"{price:.2f} zł" if price else "Sprawdź w linku"
-    payload = {
-        "content": f"@here **{model_label}** za **{price_text}** ({source})!",
-        "embeds": [
-            {
-                "title": title[:250],
-                "url": url,
-                "color": 15158332,
-                "fields": [
-                    {"name": "Źródło", "value": source, "inline": True},
-                    {"name": "Cena", "value": price_text, "inline": True},
-                ],
-            }
-        ],
-    }
-    resp = requests.post(WEBHOOK_URL, json=payload, timeout=15)
-    resp.raise_for_status()
+# --- NOWE SKLEPY DO TESTU ---
 
-
-def main():
-    seen = load_seen()
-    all_offers = []
-
-    scrapers = (
-        scrape_morele,
-        scrape_proline,
-        scrape_krsystem,
-        scrape_sferis,
-        scrape_pepper,
+def scrape_proshop():
+    return scrape_generic_store(
+        source="Proshop",
+        url="https://www.proshop.pl/?s=rx+9070",
+        base_url="https://www.proshop.pl/",
+        href_filter="/Karta-graficzna/",
     )
 
-    for scraper in scrapers:
-        try:
-            all_offers.extend(scraper())
-        except Exception as e:
-            print(f"[BŁĄD PARSERA {scraper.__name__}]: {e}")
 
-    lowest = {}
-    alerts_sent = 0
-
-    for offer in all_offers:
-        model_label, max_price = get_limit_for_title(offer["title"])
-        if not model_label:
-            continue
-
-        price = offer["price"]
-        url = offer["url"]
-
-        if price and price >= MIN_PRICE:
-            if model_label not in lowest or price < lowest[model_label]:
-                lowest[model_label] = price
-
-        if offer["source"] == "Pepper" and price is None:
-            if url not in seen:
-                send_discord_alert(offer["source"], model_label, offer["title"], None, url)
-                seen[url] = 0.0
-                alerts_sent += 1
-            continue
-
-        if price is None or price < MIN_PRICE or price > max_price:
-            continue
-
-        prev_price = seen.get(url)
-        should_alert = (prev_price is None) or (price <= prev_price - PRICE_DROP_STEP)
-
-        if should_alert:
-            send_discord_alert(offer["source"], model_label, offer["title"], price, url)
-            seen[url] = price
-            alerts_sent += 1
-
-    save_seen(seen)
-    print(f"Najniższe wykryte ceny w tym obiegu: {lowest}")
-    print(f"Wysłano nowych alertów: {alerts_sent}")
+def scrape_apollo():
+    return scrape_generic_store(
+        source="Apollo",
+        url="https://www.apollo.pl/komputery-serwery/podzespoly/karty-graficzne/?q=9070",
+        base_url="https://www.apollo.pl/",
+        href_filter="/produkt/",
+    )
 
 
-if __name__ == "__main__":
-    main()
+def scrape_techlord():
+    return scrape_generic_store(
+        source="TechLord",
+        url="https://techlord.pl/wyniki-wyszukiwania.html/szukaj=9070",
+        base_url="https://techlord.pl/",
+        href_filter="-p-",
+    )
+
+
+def scrape_bitcomputer():
+    return scrape_generic_store(
+        source="Bit Computer",
+        url="https://bitcomputer.pl/pl/searchquery/9070/1/phot/5",
+        base_url="https://bitcomputer.pl/",
+        href_filter="/pl/p/",
+    )
+
+
+def scrape_pcprojekt():
+    return scrape_generic_store(
+        source="PCProjekt",
+        url="https://www.pcprojekt.pl/szukaj?controller=search&s=9070",
