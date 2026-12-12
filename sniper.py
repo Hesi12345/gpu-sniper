@@ -132,6 +132,7 @@ def scrape_generic_store(source, url, base_url, href_filter=None, allow_no_curre
     offers = []
     seen_urls = set()
     matched_links = 0
+    sample_debug = None
 
     for a in soup.select("a[href]"):
         raw_text = a.get_text(" ", strip=True)
@@ -150,6 +151,7 @@ def scrape_generic_store(source, url, base_url, href_filter=None, allow_no_curre
         matched_links += 1
         price = None
         is_unavailable = False
+        chosen_block = ""
 
         container = a.parent
         for _ in range(8):
@@ -171,6 +173,7 @@ def scrape_generic_store(source, url, base_url, href_filter=None, allow_no_curre
             block_text = container.get_text(" ", strip=True)
             if len(block_text) > 4000:
                 break
+            chosen_block = block_text
 
             found_price = extract_price_pln(block_text, require_currency=True)
             if found_price is None and allow_no_currency:
@@ -186,18 +189,20 @@ def scrape_generic_store(source, url, base_url, href_filter=None, allow_no_curre
 
             container = container.parent
 
+        if sample_debug is None:
+            sample_debug = f"price={price} | unavail={is_unavailable} | txt={chosen_block[:150]}"
+
         if price and not is_unavailable:
             seen_urls.add(href)
             offers.append({"source": source, "title": title, "price": price, "url": href})
 
     print(f" -> {source}: znaleziono {len(offers)} dostępnych ofert (pasujących linków z '9070': {matched_links})")
-    if not offers:
-        t = soup.title.get_text(" ", strip=True) if soup.title else "brak"
-        print(f" -> {source} (<title>): {t[:90]}")
+    if not offers and sample_debug:
+        print(f" -> {source} (próbka): {sample_debug}")
     return offers
 
 
-# --- SPRAWDZONE SKLEPY ---
+# --- AKTYWNE SKLEPY ---
 
 def scrape_morele():
     return scrape_generic_store(
@@ -260,9 +265,36 @@ def scrape_proline():
     return offers
 
 
+def scrape_pcprojekt():
+    return scrape_generic_store(
+        source="PCProjekt",
+        url="https://www.pcprojekt.pl/130-karty-graficzne?n=200",
+        base_url="https://www.pcprojekt.pl/",
+        href_filter="/karty-graficzne/",
+    )
+
+
+def scrape_sferis():
+    return scrape_generic_store(
+        source="Sferis",
+        url="https://www.sferis.pl/karty-graficzne-2889?f=a806:13392",
+        base_url="https://www.sferis.pl/",
+        href_filter="-i",
+    )
+
+
+def scrape_bitcomputer():
+    return scrape_generic_store(
+        source="Bit Computer",
+        url="https://bitcomputer.pl/pl/searchquery/9070/1/phot/5",
+        base_url="https://bitcomputer.pl/",
+        href_filter="/pl/p/",
+    )
+
+
 def scrape_krsystem():
     base_url = "https://www.krsystem.pl/"
-    search_url = "https://www.krsystem.pl/index.php?szukaj=9070&kat=0&go=szukanie"
+    search_url = "https://www.krsystem.pl/index.php?szukaj=rx+9070&kat=0&go=szukanie"
 
     try:
         session = requests.Session(impersonate="chrome")
@@ -285,40 +317,42 @@ def scrape_krsystem():
     offers = []
     seen_urls = set()
     matched_links = 0
+    sample_debug = None
 
-    for a in soup.select('a[href*="-item-"]'):
+    for a in soup.select("a[href]"):
+        raw_href = a.get("href", "")
+        if not raw_href or raw_href.startswith(("#", "javascript:")) or "szukaj=" in raw_href:
+            continue
+
         raw_text = a.get_text(" ", strip=True)
         raw_title = (a.get("title") or "").strip()
         img = a.find("img")
         raw_alt = (img.get("alt") or "").strip() if img else ""
 
         title = next((t for t in (raw_text, raw_title, raw_alt) if "9070" in t.lower()), "")
+        if not title and "9070" in raw_href.lower():
+            title = raw_href.split("/")[-1].replace("_", " ").replace("-", " ")
         if not title:
             continue
 
-        href = urljoin(base_url, a.get("href", ""))
+        href = urljoin(base_url, raw_href)
         if href in seen_urls:
             continue
 
         matched_links += 1
         price = None
         is_unavailable = False
+        chosen_block = ""
 
         container = a.parent
         for _ in range(8):
             if not container or container.name in ("body", "html", "table", "tbody", "main"):
                 break
 
-            product_links_in_box = {
-                urljoin(base_url, x.get("href", ""))
-                for x in container.select('a[href*="-item-"]')
-            }
-            if len(product_links_in_box) > 1:
-                break
-
             block_text = container.get_text(" ", strip=True)
-            if len(block_text) > 4000:
+            if len(block_text) > 3000:
                 break
+            chosen_block = block_text
 
             found_price = extract_price_pln(block_text, require_currency=True)
             if found_price is not None:
@@ -331,24 +365,31 @@ def scrape_krsystem():
 
             container = container.parent
 
+        if sample_debug is None:
+            sample_debug = f"href={href} | price={price} | unavail={is_unavailable} | txt={chosen_block[:130]}"
+
         if price and not is_unavailable:
             seen_urls.add(href)
             offers.append({"source": "KR System", "title": title, "price": price, "url": href})
 
     print(f" -> KR System: znaleziono {len(offers)} dostępnych ofert (pasujących linków z '9070': {matched_links})")
     if not offers:
-        body_text = soup.body.get_text(" ", strip=True) if soup.body else ""
-        count_9070 = body_text.lower().count("9070")
-        print(f" -> KR System (diagnostyka): wystąpień '9070' w tekście strony = {count_9070}")
+        if sample_debug:
+            print(f" -> KR System (próbka): {sample_debug}")
+        else:
+            idx = html.lower().find("9070")
+            snippet = re.sub(r"\s+", " ", html[max(0, idx - 80):idx + 180]) if idx != -1 else "brak '9070' w HTML"
+            print(f" -> KR System (fragment HTML): {snippet}")
     return offers
 
 
-def scrape_sferis():
+def scrape_vobis():
     return scrape_generic_store(
-        source="Sferis",
-        url="https://www.sferis.pl/karty-graficzne-2889?f=a806:13392",
-        base_url="https://www.sferis.pl/",
-        href_filter="-i",
+        source="Vobis",
+        url="https://vobis.pl/catalogsearch/result/?q=rx+9070",
+        base_url="https://vobis.pl/",
+        href_filter=".html",
+        allow_no_currency=True,
     )
 
 
@@ -370,62 +411,6 @@ def scrape_pepper():
 
     print(f" -> Pepper RSS: sprawdzono {len(offers)} wpisów")
     return offers
-
-
-# --- NOWE SKLEPY DO TESTU ---
-
-def scrape_proshop():
-    return scrape_generic_store(
-        source="Proshop",
-        url="https://www.proshop.pl/?s=rx+9070",
-        base_url="https://www.proshop.pl/",
-        href_filter="/Karta-graficzna/",
-    )
-
-
-def scrape_apollo():
-    return scrape_generic_store(
-        source="Apollo",
-        url="https://www.apollo.pl/komputery-serwery/podzespoly/karty-graficzne/?q=9070",
-        base_url="https://www.apollo.pl/",
-        href_filter="/produkt/",
-    )
-
-
-def scrape_techlord():
-    return scrape_generic_store(
-        source="TechLord",
-        url="https://techlord.pl/wyniki-wyszukiwania.html/szukaj=9070",
-        base_url="https://techlord.pl/",
-        href_filter="-p-",
-    )
-
-
-def scrape_bitcomputer():
-    return scrape_generic_store(
-        source="Bit Computer",
-        url="https://bitcomputer.pl/pl/searchquery/9070/1/phot/5",
-        base_url="https://bitcomputer.pl/",
-        href_filter="/pl/p/",
-    )
-
-
-def scrape_pcprojekt():
-    return scrape_generic_store(
-        source="PCProjekt",
-        url="https://www.pcprojekt.pl/130-karty-graficzne?n=200",
-        base_url="https://www.pcprojekt.pl/",
-        href_filter="/karty-graficzne/",
-    )
-
-
-def scrape_vobis():
-    return scrape_generic_store(
-        source="Vobis",
-        url="https://vobis.pl/catalogsearch/result/?q=rx+9070",
-        base_url="https://vobis.pl/",
-        href_filter=".html",
-    )
 
 
 def send_discord_alert(source, model_label, title, price, url):
@@ -455,15 +440,12 @@ def main():
     scrapers = (
         scrape_morele,
         scrape_proline,
-        scrape_krsystem,
-        scrape_sferis,
-        scrape_pepper,
-        scrape_proshop,
-        scrape_apollo,
-        scrape_techlord,
-        scrape_bitcomputer,
         scrape_pcprojekt,
+        scrape_sferis,
+        scrape_bitcomputer,
+        scrape_krsystem,
         scrape_vobis,
+        scrape_pepper,
     )
 
     for scraper in scrapers:
