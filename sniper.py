@@ -261,12 +261,86 @@ def scrape_proline():
 
 
 def scrape_krsystem():
-    return scrape_generic_store(
-        source="KR System",
-        url="https://www.krsystem.pl/index.php?szukaj=9070&kat=0&go=szukanie",
-        base_url="https://www.krsystem.pl/",
-        href_filter="-item-",
-    )
+    base_url = "https://www.krsystem.pl/"
+    search_url = "https://www.krsystem.pl/index.php?szukaj=9070&kat=0&go=szukanie"
+
+    try:
+        session = requests.Session(impersonate="chrome")
+        headers = {"Accept-Language": "pl-PL,pl;q=0.9"}
+        session.get(base_url, timeout=15, headers=headers)
+        resp = session.get(
+            search_url,
+            timeout=20,
+            headers={**headers, "Referer": base_url},
+        )
+        print(f"[HTTP {resp.status_code}] {search_url}")
+        if resp.status_code != 200:
+            return []
+        html = resp.text
+    except Exception as e:
+        print(f"[BŁĄD POŁĄCZENIA] {search_url}: {e}")
+        return []
+
+    soup = BeautifulSoup(html, "html.parser")
+    offers = []
+    seen_urls = set()
+    matched_links = 0
+
+    for a in soup.select('a[href*="-item-"]'):
+        raw_text = a.get_text(" ", strip=True)
+        raw_title = (a.get("title") or "").strip()
+        img = a.find("img")
+        raw_alt = (img.get("alt") or "").strip() if img else ""
+
+        title = next((t for t in (raw_text, raw_title, raw_alt) if "9070" in t.lower()), "")
+        if not title:
+            continue
+
+        href = urljoin(base_url, a.get("href", ""))
+        if href in seen_urls:
+            continue
+
+        matched_links += 1
+        price = None
+        is_unavailable = False
+
+        container = a.parent
+        for _ in range(8):
+            if not container or container.name in ("body", "html", "table", "tbody", "main"):
+                break
+
+            product_links_in_box = {
+                urljoin(base_url, x.get("href", ""))
+                for x in container.select('a[href*="-item-"]')
+            }
+            if len(product_links_in_box) > 1:
+                break
+
+            block_text = container.get_text(" ", strip=True)
+            if len(block_text) > 4000:
+                break
+
+            found_price = extract_price_pln(block_text, require_currency=True)
+            if found_price is not None:
+                price = found_price
+                lower_block = block_text.lower()
+                has_buy_btn = any(h in lower_block for h in AVAILABLE_HINTS)
+                has_unavail = any(u in lower_block for u in UNAVAILABLE_HINTS)
+                is_unavailable = has_unavail and not has_buy_btn
+                break
+
+            container = container.parent
+
+        if price and not is_unavailable:
+            seen_urls.add(href)
+            offers.append({"source": "KR System", "title": title, "price": price, "url": href})
+
+    print(f" -> KR System: znaleziono {len(offers)} dostępnych ofert (pasujących linków z '9070': {matched_links})")
+    if not offers:
+        body_text = soup.body.get_text(" ", strip=True) if soup.body else ""
+        count_9070 = body_text.lower().count("9070")
+        print(f" -> KR System (diagnostyka): wystąpień '9070' w tekście strony = {count_9070}")
+    return offers
 
 
 def scrape_sferis():
@@ -339,7 +413,7 @@ def scrape_bitcomputer():
 def scrape_pcprojekt():
     return scrape_generic_store(
         source="PCProjekt",
-        url="https://www.pcprojekt.pl/szukaj?controller=search&s=9070",
+        url="https://www.pcprojekt.pl/130-karty-graficzne?n=200",
         base_url="https://www.pcprojekt.pl/",
         href_filter="/karty-graficzne/",
     )
