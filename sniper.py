@@ -51,6 +51,7 @@ UNAVAILABLE_HINTS = [
     "wyprzedany",
     "chwilowo brak",
     "produkt wycofany",
+    "powiadom o dostępności",
 ]
 
 
@@ -190,8 +191,13 @@ def scrape_generic_store(source, url, base_url, href_filter=None, allow_no_curre
             offers.append({"source": source, "title": title, "price": price, "url": href})
 
     print(f" -> {source}: znaleziono {len(offers)} dostępnych ofert (pasujących linków z '9070': {matched_links})")
+    if not offers:
+        t = soup.title.get_text(" ", strip=True) if soup.title else "brak"
+        print(f" -> {source} (<title>): {t[:90]}")
     return offers
 
+
+# --- SPRAWDZONE SKLEPY ---
 
 def scrape_morele():
     return scrape_generic_store(
@@ -211,7 +217,6 @@ def scrape_proline():
     soup = BeautifulSoup(html, "html.parser")
     offers = []
     seen_urls = set()
-    sample_chunk = None
 
     products = []
     for a in soup.select('a[href*="-p"]'):
@@ -232,7 +237,6 @@ def scrape_proline():
         if pos == -1:
             continue
 
-        # Wycinamy fragment HTML od tej karty do początku następnej (maks. 3000 znaków)
         end_pos = pos + 3000
         if i + 1 < len(products):
             next_pos = html.find(products[i + 1][0], pos + len(raw_href))
@@ -249,15 +253,10 @@ def scrape_proline():
         has_unavail = any(u in lower_chunk for u in UNAVAILABLE_HINTS)
         is_unavailable = has_unavail and not has_buy_btn
 
-        if sample_chunk is None:
-            sample_chunk = f"price={price} | unavail={is_unavailable} | txt={chunk_text[:180]}"
-
         if price and not is_unavailable:
             offers.append({"source": "Proline", "title": title, "price": price, "url": full_url})
 
     print(f" -> Proline: znaleziono {len(offers)} dostępnych ofert (wykrytych kart: {len(products)})")
-    if not offers and sample_chunk:
-        print(f" -> Proline (próbka): {sample_chunk}")
     return offers
 
 
@@ -299,6 +298,89 @@ def scrape_pepper():
     return offers
 
 
+# --- NOWE SKLEPY DO TESTU ---
+
+def scrape_mediaexpert():
+    return scrape_generic_store(
+        source="Media Expert",
+        url="https://www.mediaexpert.pl/search?query[querystring]=rx+9070",
+        base_url="https://www.mediaexpert.pl/",
+        href_filter="/karty-graficzne/",
+    )
+
+
+def scrape_avans():
+    return scrape_generic_store(
+        source="Avans",
+        url="https://www.avans.pl/search?query[querystring]=rx+9070",
+        base_url="https://www.avans.pl/",
+        href_filter="/karty-graficzne/",
+    )
+
+
+def scrape_electro():
+    return scrape_generic_store(
+        source="Electro",
+        url="https://www.electro.pl/search?query[querystring]=rx+9070",
+        base_url="https://www.electro.pl/",
+        href_filter="/karty-graficzne/",
+    )
+
+
+def scrape_xkom():
+    return scrape_generic_store(
+        source="x-kom",
+        url="https://www.x-kom.pl/szukaj?q=rx+9070",
+        base_url="https://www.x-kom.pl/",
+        href_filter="/p/",
+    )
+
+
+def scrape_neonet():
+    return scrape_generic_store(
+        source="Neonet",
+        url="https://www.neonet.pl/catalogsearch/result/?q=rx+9070",
+        base_url="https://www.neonet.pl/",
+        href_filter="/p/",
+    )
+
+
+def scrape_euro():
+    return scrape_generic_store(
+        source="RTV Euro AGD",
+        url="https://www.euro.com.pl/search/karty-graficzne.bhtml?keyword=rx+9070",
+        base_url="https://www.euro.com.pl/",
+        href_filter="/karty-graficzne/",
+    )
+
+
+def scrape_oleole():
+    return scrape_generic_store(
+        source="OleOle!",
+        url="https://www.oleole.pl/search/karty-graficzne.bhtml?keyword=rx+9070",
+        base_url="https://www.oleole.pl/",
+        href_filter="/karty-graficzne/",
+    )
+
+
+def scrape_amazon():
+    return scrape_generic_store(
+        source="Amazon.pl",
+        url="https://www.amazon.pl/s?k=rx+9070&i=computers",
+        base_url="https://www.amazon.pl/",
+        href_filter="/dp/",
+    )
+
+
+def scrape_allegro():
+    return scrape_generic_store(
+        source="Allegro",
+        url="https://allegro.pl/kategoria/podzespoly-komputerowe-karty-graficzne-260019?string=rx%209070",
+        base_url="https://allegro.pl/",
+        href_filter="/oferta/",
+    )
+
+
 def send_discord_alert(source, model_label, title, price, url):
     price_text = f"{price:.2f} zł" if price else "Sprawdź w linku"
     payload = {
@@ -323,7 +405,24 @@ def main():
     seen = load_seen()
     all_offers = []
 
-    for scraper in (scrape_morele, scrape_proline, scrape_krsystem, scrape_sferis, scrape_pepper):
+    scrapers = (
+        scrape_morele,
+        scrape_proline,
+        scrape_krsystem,
+        scrape_sferis,
+        scrape_pepper,
+        scrape_mediaexpert,
+        scrape_avans,
+        scrape_electro,
+        scrape_xkom,
+        scrape_neonet,
+        scrape_euro,
+        scrape_oleole,
+        scrape_amazon,
+        scrape_allegro,
+    )
+
+    for scraper in scrapers:
         try:
             all_offers.extend(scraper())
         except Exception as e:
