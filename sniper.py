@@ -12,7 +12,7 @@ SEEN_FILE = "seen.json"
 
 # Twoje progi cenowe (w PLN)
 MAX_PRICE_9070_GRE = 3000.0
-MAX_PRICE_9070 = 4000.0
+MAX_PRICE_9070 = 3600.0
 
 # Dolny limit bezpieczeństwa (odsiewa akcesoria i błędne ceny)
 MIN_PRICE = 1500.0
