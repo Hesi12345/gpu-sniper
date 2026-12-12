@@ -340,3 +340,101 @@ def scrape_pcprojekt():
     return scrape_generic_store(
         source="PCProjekt",
         url="https://www.pcprojekt.pl/szukaj?controller=search&s=9070",
+        base_url="https://www.pcprojekt.pl/",
+        href_filter="/karty-graficzne/",
+    )
+
+
+def scrape_vobis():
+    return scrape_generic_store(
+        source="Vobis",
+        url="https://vobis.pl/catalogsearch/result/?q=rx+9070",
+        base_url="https://vobis.pl/",
+        href_filter=".html",
+    )
+
+
+def send_discord_alert(source, model_label, title, price, url):
+    price_text = f"{price:.2f} zł" if price else "Sprawdź w linku"
+    payload = {
+        "content": f"@here **{model_label}** za **{price_text}** ({source})!",
+        "embeds": [
+            {
+                "title": title[:250],
+                "url": url,
+                "color": 15158332,
+                "fields": [
+                    {"name": "Źródło", "value": source, "inline": True},
+                    {"name": "Cena", "value": price_text, "inline": True},
+                ],
+            }
+        ],
+    }
+    resp = requests.post(WEBHOOK_URL, json=payload, timeout=15)
+    resp.raise_for_status()
+
+
+def main():
+    seen = load_seen()
+    all_offers = []
+
+    scrapers = (
+        scrape_morele,
+        scrape_proline,
+        scrape_krsystem,
+        scrape_sferis,
+        scrape_pepper,
+        scrape_proshop,
+        scrape_apollo,
+        scrape_techlord,
+        scrape_bitcomputer,
+        scrape_pcprojekt,
+        scrape_vobis,
+    )
+
+    for scraper in scrapers:
+        try:
+            all_offers.extend(scraper())
+        except Exception as e:
+            print(f"[BŁĄD PARSERA {scraper.__name__}]: {e}")
+
+    lowest = {}
+    alerts_sent = 0
+
+    for offer in all_offers:
+        model_label, max_price = get_limit_for_title(offer["title"])
+        if not model_label:
+            continue
+
+        price = offer["price"]
+        url = offer["url"]
+
+        if price and price >= MIN_PRICE:
+            if model_label not in lowest or price < lowest[model_label]:
+                lowest[model_label] = price
+
+        if offer["source"] == "Pepper" and price is None:
+            if url not in seen:
+                send_discord_alert(offer["source"], model_label, offer["title"], None, url)
+                seen[url] = 0.0
+                alerts_sent += 1
+            continue
+
+        if price is None or price < MIN_PRICE or price > max_price:
+            continue
+
+        prev_price = seen.get(url)
+        should_alert = (prev_price is None) or (price <= prev_price - PRICE_DROP_STEP)
+
+        if should_alert:
+            send_discord_alert(offer["source"], model_label, offer["title"], price, url)
+            seen[url] = price
+            alerts_sent += 1
+
+    save_seen(seen)
+    print(f"Najniższe wykryte ceny w tym obiegu: {lowest}")
+    print(f"Wysłano nowych alertów: {alerts_sent}")
+
+
+if __name__ == "__main__":
+    main()
